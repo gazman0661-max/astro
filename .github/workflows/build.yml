@@ -59,6 +59,13 @@ jobs:
           flutter --version
           java -version
 
+      # Flutter 3.50+ en az Gradle 9.3.1 ister; zip'teki 8.14.3 yerine 9.3.1 yaz.
+      - name: Gradle'i 9.3.1'e yukselt
+        run: |
+          F="${{ steps.unzip.outputs.dir }}/android/gradle/wrapper/gradle-wrapper.properties"
+          sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-9.3.1-all.zip#' "$F"
+          grep distributionUrl "$F"
+
       - name: Paketleri indir
         working-directory: ${{ steps.unzip.outputs.dir }}
         run: flutter pub get
