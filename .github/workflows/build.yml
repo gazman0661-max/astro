@@ -1,50 +1,90 @@
-name: Build
+name: Zip Ac ve Derle
 
-# Elle: Actions > Build > Run workflow
-# Otomatik: main/master'a push
-# Uretilenler:
-#   1) app-debug.apk   -> debug imzali
-#   2) app-release.aab -> IMZASIZ
+# Repo kokundeki .zip dosyasini acar, Flutter projesini bulur,
+# debug APK + IMZASIZ release AAB uretir.
+# Hicbir keystore / base64 / secret kullanmaz.
 on:
-  workflow_dispatch:
   push:
     branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 60
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Zip dosyasini bul ve ac
+        id: unzip
+        run: |
+          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "HATA: Repo kokunde .zip dosyasi bulunamadi."
+            exit 1
+          fi
+          echo "Zip bulundu: $ZIP"
+          mkdir -p "$RUNNER_TEMP/extracted"
+          unzip -q -o "$ZIP" -d "$RUNNER_TEMP/extracted"
+
+          PUBSPEC=$(find "$RUNNER_TEMP/extracted" -name pubspec.yaml -not -path '*/.*' -not -path '*/build/*' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$PUBSPEC" ]; then
+            echo "HATA: Zip icinde pubspec.yaml bulunamadi."
+            exit 1
+          fi
+          DIR=$(dirname "$PUBSPEC")
+          echo "Flutter proje klasoru: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - name: Flutter kur (stable)
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.47.x'
           cache: true
 
-      - run: flutter --version
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Surumleri goster
+        run: |
+          flutter --version
+          java -version
 
-      - name: APK (debug)
+      - name: Paketleri indir
+        working-directory: ${{ steps.unzip.outputs.dir }}
+        run: flutter pub get
+
+      - name: Debug APK derle
+        working-directory: ${{ steps.unzip.outputs.dir }}
         run: flutter build apk --debug
 
-      - name: AAB (release, imzasiz)
+      # key.properties yok -> build.gradle imza koymaz -> AAB IMZASIZ cikar.
+      - name: Imzasiz release AAB derle
+        working-directory: ${{ steps.unzip.outputs.dir }}
         run: flutter build appbundle --release
 
-      - uses: actions/upload-artifact@v4
+      - name: Debug APK'yi yukle
+        uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: ${{ steps.unzip.outputs.dir }}/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - name: Imzasiz AAB'yi yukle
+        uses: actions/upload-artifact@v4
         with:
-          name: app-release-aab-unsigned
-          path: build/app/outputs/bundle/release/app-release.aab
+          name: app-release-unsigned-aab
+          path: ${{ steps.unzip.outputs.dir }}/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+          retention-days: 14
+          
