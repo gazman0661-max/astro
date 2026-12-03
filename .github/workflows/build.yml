@@ -47,6 +47,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: '*.zip'
 
       - name: Flutter kur (stable)
         uses: subosito/flutter-action@v2
@@ -59,12 +61,52 @@ jobs:
           flutter --version
           java -version
 
-      # Flutter 3.50+ en az Gradle 9.3.1 ister; zip'teki 8.14.3 yerine 9.3.1 yaz.
-      - name: Gradle'i 9.3.1'e yukselt
+      # Android surumlerini, calisan okey101 projesindekiyle esitle:
+      # Gradle 9.5.0 / AGP 9.1.1 / Kotlin 2.2.20 (Flutter stable 3.50+ bunu ister).
+      # Zip'in kendisine dokunulmaz, yamalar derleme sirasinda uygulanir.
+      - name: Android surumlerini esitle (Gradle 9.5.0, AGP 9.1.1, Kotlin 2.2.20)
         run: |
-          F="${{ steps.unzip.outputs.dir }}/android/gradle/wrapper/gradle-wrapper.properties"
-          sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-9.3.1-all.zip#' "$F"
-          grep distributionUrl "$F"
+          A="${{ steps.unzip.outputs.dir }}/android"
+
+          sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-9.5.0-all.zip#' "$A/gradle/wrapper/gradle-wrapper.properties"
+
+          sed -i -E 's#(id "com\.android\.application" version ")[^"]+#\19.1.1#' "$A/settings.gradle"
+          sed -i -E 's#(id "org\.jetbrains\.kotlin\.android" version ")[^"]+#\12.2.20#' "$A/settings.gradle"
+          sed -i -E 's#(id "com\.google\.gms\.google-services" version ")[^"]+#\14.4.2#' "$A/settings.gradle"
+
+          cat > "$A/gradle.properties" <<'PROPS'
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
+          android.useAndroidX=true
+          android.builtInKotlin=false
+          android.newDsl=false
+          PROPS
+          sed -i 's/^          //' "$A/gradle.properties"
+
+          cat > "$A/build.gradle" <<'GRADLE'
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.layout.buildDirectory.value(rootProject.layout.buildDirectory.dir("../../build").get())
+          subprojects {
+              project.layout.buildDirectory.value(rootProject.layout.buildDirectory.dir(project.name).get())
+          }
+          subprojects {
+              project.evaluationDependsOn(":app")
+          }
+
+          tasks.register("clean", Delete) {
+              delete rootProject.layout.buildDirectory
+          }
+          GRADLE
+          sed -i 's/^          //' "$A/build.gradle"
+
+          echo "--- wrapper";  grep distributionUrl "$A/gradle/wrapper/gradle-wrapper.properties"
+          echo "--- settings"; grep -n 'version "' "$A/settings.gradle"
+          echo "--- props";    cat "$A/gradle.properties"
 
       - name: Paketleri indir
         working-directory: ${{ steps.unzip.outputs.dir }}
@@ -72,12 +114,24 @@ jobs:
 
       - name: Debug APK derle
         working-directory: ${{ steps.unzip.outputs.dir }}
-        run: flutter build apk --debug
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --debug && exit 0
+            echo "Deneme $i basarisiz (muhtemelen ag/429). 60 sn sonra tekrar..."
+            sleep 60
+          done
+          exit 1
 
       # key.properties yok -> build.gradle imza koymaz -> AAB IMZASIZ cikar.
       - name: Imzasiz release AAB derle
         working-directory: ${{ steps.unzip.outputs.dir }}
-        run: flutter build appbundle --release
+        run: |
+          for i in 1 2 3; do
+            flutter build appbundle --release && exit 0
+            echo "Deneme $i basarisiz (muhtemelen ag/429). 60 sn sonra tekrar..."
+            sleep 60
+          done
+          exit 1
 
       - name: Debug APK'yi yukle
         uses: actions/upload-artifact@v4
